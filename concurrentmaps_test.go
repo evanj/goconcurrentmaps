@@ -10,6 +10,32 @@ import (
 type CounterMap interface {
 	Increment(key string)
 	Get(key string) (int, bool)
+	Set(key string, value int)
+}
+
+// unsafeCounterMap is a map of counters with no synchronization. It is NOT thread-safe
+// and should only be used for single-threaded benchmarks.
+type unsafeCounterMap struct {
+	m map[string]int
+}
+
+func newUnsafeCounterMap() *unsafeCounterMap {
+	return &unsafeCounterMap{
+		m: make(map[string]int),
+	}
+}
+
+func (m *unsafeCounterMap) Increment(key string) {
+	m.m[key]++
+}
+
+func (m *unsafeCounterMap) Get(key string) (int, bool) {
+	val, ok := m.m[key]
+	return val, ok
+}
+
+func (m *unsafeCounterMap) Set(key string, value int) {
+	m.m[key] = value
 }
 
 type counterImplementation struct {
@@ -86,6 +112,58 @@ func TestSingleThreaded(t *testing.T) {
 	}
 }
 
+// TestSet tests the Set operation
+func TestSet(t *testing.T) {
+	for _, impl := range newCounterImplementations() {
+		t.Run(impl.name, func(t *testing.T) {
+			cm := impl.cm
+
+			// Test setting a new key
+			cm.Set("key1", 42)
+			val, ok := cm.Get("key1")
+			if !ok {
+				t.Errorf("Expected key 'key1' to exist after Set")
+			}
+			if val != 42 {
+				t.Errorf("Expected value 42, got %d", val)
+			}
+
+			// Test overwriting an existing key
+			cm.Set("key1", 100)
+			val, ok = cm.Get("key1")
+			if !ok {
+				t.Errorf("Expected key 'key1' to exist")
+			}
+			if val != 100 {
+				t.Errorf("Expected value 100 after overwrite, got %d", val)
+			}
+
+			// Test setting multiple keys
+			cm.Set("key2", 200)
+			cm.Set("key3", 300)
+
+			val2, ok2 := cm.Get("key2")
+			if !ok2 || val2 != 200 {
+				t.Errorf("Expected key2 to be 200, got %d", val2)
+			}
+
+			val3, ok3 := cm.Get("key3")
+			if !ok3 || val3 != 300 {
+				t.Errorf("Expected key3 to be 300, got %d", val3)
+			}
+
+			// Test Set after Increment
+			cm.Increment("key4")
+			cm.Increment("key4")
+			cm.Set("key4", 999)
+			val4, ok4 := cm.Get("key4")
+			if !ok4 || val4 != 999 {
+				t.Errorf("Expected key4 to be 999 after Set, got %d", val4)
+			}
+		})
+	}
+}
+
 // TestConcurrent tests concurrent operations to detect race conditions
 func TestConcurrent(t *testing.T) {
 	for _, impl := range newCounterImplementations() {
@@ -156,7 +234,14 @@ func TestConcurrent(t *testing.T) {
 
 func BenchmarkSingleThread(b *testing.B) {
 	const benchmarkKey = "key"
-	for _, impl := range newCounterImplementations() {
+
+	// Include unsafe implementation for single-threaded benchmarks
+	implementations := append(
+		newCounterImplementations(),
+		counterImplementation{"unsafeCounterMap", newUnsafeCounterMap()},
+	)
+
+	for _, impl := range implementations {
 		b.Run(impl.name+"_increment", func(b *testing.B) {
 			cm := impl.cm
 			for b.Loop() {
@@ -170,6 +255,14 @@ func BenchmarkSingleThread(b *testing.B) {
 			cm := impl.cm
 			for b.Loop() {
 				cm.Get(benchmarkKey)
+			}
+		})
+
+		b.Run(impl.name+"_set", func(b *testing.B) {
+			cm := impl.cm
+			value := 42
+			for b.Loop() {
+				cm.Set(benchmarkKey, value)
 			}
 		})
 	}
@@ -231,6 +324,17 @@ func BenchmarkConcurrentSharedKey(b *testing.B) {
 					}
 				})
 			})
+
+			b.Run(fmt.Sprintf("%s_set_%d_threads", impl.name, numThreads), func(b *testing.B) {
+				cm := impl.cm
+				value := 42
+
+				distributeWorkParallel(b, ignoredThreadArgs, func(n int, _ignored int) {
+					for j := 0; j < n; j++ {
+						cm.Set(benchmarkKey, value)
+					}
+				})
+			})
 		}
 	}
 }
@@ -264,6 +368,17 @@ func BenchmarkConcurrentUniqueKeys(b *testing.B) {
 				distributeWorkParallel(b, threadArgs, func(n int, key string) {
 					for j := 0; j < n; j++ {
 						cm.Get(key)
+					}
+				})
+			})
+
+			b.Run(fmt.Sprintf("%s_set_%d_threads", impl.name, numThreads), func(b *testing.B) {
+				cm := impl.cm
+				value := 42
+
+				distributeWorkParallel(b, threadArgs, func(n int, key string) {
+					for j := 0; j < n; j++ {
+						cm.Set(key, value)
 					}
 				})
 			})

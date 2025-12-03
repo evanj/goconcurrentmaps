@@ -32,6 +32,12 @@ func (m *MutexCounterMap) Get(key string) (int, bool) {
 	return val, ok
 }
 
+func (m *MutexCounterMap) Set(key string, value int) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.m[key] = value
+}
+
 // RWMutexCounterMap is a map of counters protected by a sync.RWMutex. This means Get uses RLock
 // so in theory it can scale with multiple readers.
 type RWMutexCounterMap struct {
@@ -59,6 +65,12 @@ func (m *RWMutexCounterMap) Get(key string) (int, bool) {
 	return val, ok
 }
 
+func (m *RWMutexCounterMap) Set(key string, value int) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.m[key] = value
+}
+
 // RWMutexAtomicCounterMap is a map of atomic integers counters protected by a sync.RWMutex. This
 // only new inserts need to use a write lock, so in theory it can scale with readers and writers.
 type RWMutexAtomicCounterMap struct {
@@ -73,13 +85,15 @@ func NewRWMutexAtomicCounterMap() *RWMutexAtomicCounterMap {
 	}
 }
 
-func (m *RWMutexAtomicCounterMap) Increment(key string) {
+// getOrCreateAtomic returns the atomic value for the key, creating it if necessary.
+// This method handles the double-check locking pattern for safe concurrent access.
+func (m *RWMutexAtomicCounterMap) getOrCreateAtomic(key string) *atomic.Int64 {
 	m.mu.RLock()
 	val := m.m[key]
 	m.mu.RUnlock()
 
 	if val == nil {
-		// key did not exist: Attempt to allocate one
+		// key did not exist: attempt to allocate one
 		newVal := &atomic.Int64{}
 		m.mu.Lock()
 		// exclusive lock: ensure we won the race to insert
@@ -92,6 +106,11 @@ func (m *RWMutexAtomicCounterMap) Increment(key string) {
 		m.mu.Unlock()
 	}
 
+	return val
+}
+
+func (m *RWMutexAtomicCounterMap) Increment(key string) {
+	val := m.getOrCreateAtomic(key)
 	val.Add(1)
 }
 
@@ -104,6 +123,11 @@ func (m *RWMutexAtomicCounterMap) Get(key string) (int, bool) {
 		return 0, false
 	}
 	return int(val.Load()), true
+}
+
+func (m *RWMutexAtomicCounterMap) Set(key string, value int) {
+	val := m.getOrCreateAtomic(key)
+	val.Store(int64(value))
 }
 
 // SyncCounterMap is a map of counters using [sync.Map]. This means it should scare with multiple
@@ -140,4 +164,8 @@ func (m *SyncCounterMap) Get(key string) (int, bool) {
 		return 0, false
 	}
 	return val.(int), true
+}
+
+func (m *SyncCounterMap) Set(key string, value int) {
+	m.m.Store(key, value)
 }

@@ -73,7 +73,7 @@ func main() {
 func parseBenchmarks(reader io.Reader) ([]BenchmarkResult, error) {
 	// Regex to match benchmark lines
 	// Example: BenchmarkConcurrentSharedKey/MutexCounterMap_increment_1_threads-16         	132356803	         9.091 ns/op
-	benchRegex := regexp.MustCompile(`^Benchmark(ConcurrentSharedKey|ConcurrentUniqueKeys)/(\w+)_(increment|get)_(\d+)_threads-\d+\s+\d+\s+([\d.]+)\s+ns/op`)
+	benchRegex := regexp.MustCompile(`^Benchmark(ConcurrentSharedKey|ConcurrentUniqueKeys)/(\w+)_(increment|get|set)_(\d+)_threads-\d+\s+\d+\s+([\d.]+)\s+ns/op`)
 
 	var results []BenchmarkResult
 	scanner := bufio.NewScanner(reader)
@@ -200,8 +200,10 @@ func writeHTML(results []BenchmarkResult, filename string) error {
 
 	var sharedIncrement []Series
 	var sharedGet []Series
+	var sharedSet []Series
 	var uniqueIncrement []Series
 	var uniqueGet []Series
+	var uniqueSet []Series
 
 	for key, data := range seriesData {
 		// For the chart, only show implementation name since key_type and operation are in chart title
@@ -217,10 +219,14 @@ func writeHTML(results []BenchmarkResult, filename string) error {
 			sharedIncrement = append(sharedIncrement, series)
 		} else if key.KeyType == "shared" && key.Operation == "get" {
 			sharedGet = append(sharedGet, series)
+		} else if key.KeyType == "shared" && key.Operation == "set" {
+			sharedSet = append(sharedSet, series)
 		} else if key.KeyType == "unique" && key.Operation == "increment" {
 			uniqueIncrement = append(uniqueIncrement, series)
 		} else if key.KeyType == "unique" && key.Operation == "get" {
 			uniqueGet = append(uniqueGet, series)
+		} else if key.KeyType == "unique" && key.Operation == "set" {
+			uniqueSet = append(uniqueSet, series)
 		}
 	}
 
@@ -231,23 +237,33 @@ func writeHTML(results []BenchmarkResult, filename string) error {
 	sort.Slice(sharedGet, func(i, j int) bool {
 		return sharedGet[i].Name < sharedGet[j].Name
 	})
+	sort.Slice(sharedSet, func(i, j int) bool {
+		return sharedSet[i].Name < sharedSet[j].Name
+	})
 	sort.Slice(uniqueIncrement, func(i, j int) bool {
 		return uniqueIncrement[i].Name < uniqueIncrement[j].Name
 	})
 	sort.Slice(uniqueGet, func(i, j int) bool {
 		return uniqueGet[i].Name < uniqueGet[j].Name
 	})
+	sort.Slice(uniqueSet, func(i, j int) bool {
+		return uniqueSet[i].Name < uniqueSet[j].Name
+	})
 
 	data := struct {
 		SharedIncrement []Series
 		SharedGet       []Series
+		SharedSet       []Series
 		UniqueIncrement []Series
 		UniqueGet       []Series
+		UniqueSet       []Series
 	}{
 		SharedIncrement: sharedIncrement,
 		SharedGet:       sharedGet,
+		SharedSet:       sharedSet,
 		UniqueIncrement: uniqueIncrement,
 		UniqueGet:       uniqueGet,
+		UniqueSet:       uniqueSet,
 	}
 
 	return tmpl.Execute(file, data)
@@ -316,6 +332,11 @@ const htmlTemplate = `<!DOCTYPE html>
         </div>
 
         <div class="chart-container">
+            <h2>Shared Key - Set (Write)</h2>
+            <div id="plot-shared-set" class="plot"></div>
+        </div>
+
+        <div class="chart-container">
             <h2>Unique Keys - Increment (Write)</h2>
             <div id="plot-unique-increment" class="plot"></div>
         </div>
@@ -323,6 +344,11 @@ const htmlTemplate = `<!DOCTYPE html>
         <div class="chart-container">
             <h2>Unique Keys - Get (Read)</h2>
             <div id="plot-unique-get" class="plot"></div>
+        </div>
+
+        <div class="chart-container">
+            <h2>Unique Keys - Set (Write)</h2>
+            <div id="plot-unique-set" class="plot"></div>
         </div>
     </div>
 
@@ -415,6 +441,38 @@ const htmlTemplate = `<!DOCTYPE html>
             {{- end}}
         ];
         Plotly.newPlot('plot-unique-get', tracesUniqueGet, commonLayout);
+
+        // Shared Key - Set
+        var tracesSharedSet = [
+            {{- range $i, $s := .SharedSet }}
+            {{- if $i}},{{end}}
+            {
+                x: {{$s.Threads}},
+                y: {{$s.Throughput}},
+                mode: 'lines+markers',
+                name: '{{$s.Name}}',
+                line: { width: 2 },
+                marker: { size: 8 }
+            }
+            {{- end}}
+        ];
+        Plotly.newPlot('plot-shared-set', tracesSharedSet, commonLayout);
+
+        // Unique Keys - Set
+        var tracesUniqueSet = [
+            {{- range $i, $s := .UniqueSet }}
+            {{- if $i}},{{end}}
+            {
+                x: {{$s.Threads}},
+                y: {{$s.Throughput}},
+                mode: 'lines+markers',
+                name: '{{$s.Name}}',
+                line: { width: 2 },
+                marker: { size: 8 }
+            }
+            {{- end}}
+        ];
+        Plotly.newPlot('plot-unique-set', tracesUniqueSet, commonLayout);
     </script>
 </body>
 </html>
