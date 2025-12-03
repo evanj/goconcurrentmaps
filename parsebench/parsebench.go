@@ -327,23 +327,23 @@ const htmlTemplate = `<!DOCTYPE html>
         </div>
 
         <div class="chart-container">
-            <h2>Shared Key - Get (Read)</h2>
-            <div id="plot-shared-get" class="plot"></div>
-        </div>
-
-        <div class="chart-container">
-            <h2>Shared Key - Set (Write)</h2>
-            <div id="plot-shared-set" class="plot"></div>
-        </div>
-
-        <div class="chart-container">
             <h2>Unique Keys - Increment (Write)</h2>
             <div id="plot-unique-increment" class="plot"></div>
         </div>
 
         <div class="chart-container">
+            <h2>Shared Key - Get (Read)</h2>
+            <div id="plot-shared-get" class="plot"></div>
+        </div>
+
+        <div class="chart-container">
             <h2>Unique Keys - Get (Read)</h2>
             <div id="plot-unique-get" class="plot"></div>
+        </div>
+
+        <div class="chart-container">
+            <h2>Shared Key - Set (Write)</h2>
+            <div id="plot-shared-set" class="plot"></div>
         </div>
 
         <div class="chart-container">
@@ -361,8 +361,7 @@ const htmlTemplate = `<!DOCTYPE html>
             },
             yaxis: {
                 title: 'Throughput (ops/sec)',
-                type: 'log',
-                exponentformat: 'e'
+                type: 'linear'
             },
             hovermode: 'closest',
             showlegend: true,
