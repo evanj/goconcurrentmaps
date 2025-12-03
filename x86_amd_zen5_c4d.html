@@ -1,0 +1,249 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <meta charset="UTF-8">
+    <title>Benchmark Results</title>
+    <script src="https://cdn.plot.ly/plotly-3.3.0.min.js"></script>
+    <style>
+        body {
+            font-family: Arial, sans-serif;
+            margin: 20px;
+            max-width: 1400px;
+            margin-left: auto;
+            margin-right: auto;
+        }
+        h1 {
+            text-align: center;
+            margin-bottom: 30px;
+        }
+        .chart-grid {
+            display: grid;
+            grid-template-columns: 1fr 1fr;
+            gap: 30px;
+            margin-bottom: 40px;
+        }
+        .chart-container {
+            border: 1px solid #ddd;
+            border-radius: 8px;
+            padding: 15px;
+            background: #f9f9f9;
+        }
+        h2 {
+            text-align: center;
+            margin-top: 0;
+            margin-bottom: 15px;
+            color: #333;
+            font-size: 1.3em;
+        }
+        .plot {
+            width: 100%;
+            height: 500px;
+        }
+        @media (max-width: 1200px) {
+            .chart-grid {
+                grid-template-columns: 1fr;
+            }
+        }
+    </style>
+</head>
+<body>
+    <h1>Benchmark Results: Throughput vs Number of Threads</h1>
+
+    <div class="chart-grid">
+        <div class="chart-container">
+            <h2>Shared Key - Increment (Write)</h2>
+            <div id="plot-shared-increment" class="plot"></div>
+        </div>
+
+        <div class="chart-container">
+            <h2>Shared Key - Get (Read)</h2>
+            <div id="plot-shared-get" class="plot"></div>
+        </div>
+
+        <div class="chart-container">
+            <h2>Unique Keys - Increment (Write)</h2>
+            <div id="plot-unique-increment" class="plot"></div>
+        </div>
+
+        <div class="chart-container">
+            <h2>Unique Keys - Get (Read)</h2>
+            <div id="plot-unique-get" class="plot"></div>
+        </div>
+    </div>
+
+    <script>
+        var commonLayout = {
+            xaxis: {
+                title: 'Number of Threads',
+                type: 'linear',
+                dtick: 1
+            },
+            yaxis: {
+                title: 'Throughput (ops/sec)',
+                type: 'log',
+                exponentformat: 'e'
+            },
+            hovermode: 'closest',
+            showlegend: true,
+            legend: {
+                orientation: 'h',
+                y: -0.15
+            },
+            margin: {
+                l: 80,
+                r: 40,
+                t: 40,
+                b: 80
+            }
+        };
+
+        
+        var tracesSharedIncrement = [
+            {
+                x: [1,2,4,8],
+                y: [60753341.43377885,40766408.479412965,28113578.8585887,21537798.836958863],
+                mode: 'lines+markers',
+                name: 'MutexCounterMap',
+                line: { width: 2 },
+                marker: { size: 8 }
+            },
+            {
+                x: [1,2,4,8],
+                y: [52994170.641229466,23207240.65908563,25100401.6064257,26048450.117218025],
+                mode: 'lines+markers',
+                name: 'RWMutexAtomicCounterMap',
+                line: { width: 2 },
+                marker: { size: 8 }
+            },
+            {
+                x: [1,2,4,8],
+                y: [36900369.003690034,30156815.44028951,21213406.873143826,16638935.108153079],
+                mode: 'lines+markers',
+                name: 'RWMutexCounterMap',
+                line: { width: 2 },
+                marker: { size: 8 }
+            },
+            {
+                x: [1,2,4,8],
+                y: [10431879.824744418,7246376.811594203,5167958.656330749,4116920.5434335116],
+                mode: 'lines+markers',
+                name: 'SyncCounterMap',
+                line: { width: 2 },
+                marker: { size: 8 }
+            }
+        ];
+        Plotly.newPlot('plot-shared-increment', tracesSharedIncrement, commonLayout);
+
+        
+        var tracesSharedGet = [
+            {
+                x: [1,2,4,8],
+                y: [63572790.84551812,45766590.38901602,28893383.41519792,21281123.64332837],
+                mode: 'lines+markers',
+                name: 'MutexCounterMap',
+                line: { width: 2 },
+                marker: { size: 8 }
+            },
+            {
+                x: [1,2,4,8],
+                y: [71275837.49109052,31897926.63476874,32573289.90228013,33579583.613163196],
+                mode: 'lines+markers',
+                name: 'RWMutexAtomicCounterMap',
+                line: { width: 2 },
+                marker: { size: 8 }
+            },
+            {
+                x: [1,2,4,8],
+                y: [63572790.84551812,32829940.906106368,32722513.089005236,32573289.90228013],
+                mode: 'lines+markers',
+                name: 'RWMutexCounterMap',
+                line: { width: 2 },
+                marker: { size: 8 }
+            },
+            {
+                x: [1,2,4,8],
+                y: [101163378.85685383,205507603.7813399,392156862.74509805,669344042.8380188],
+                mode: 'lines+markers',
+                name: 'SyncCounterMap',
+                line: { width: 2 },
+                marker: { size: 8 }
+            }
+        ];
+        Plotly.newPlot('plot-shared-get', tracesSharedGet, commonLayout);
+
+        
+        var tracesUniqueIncrement = [
+            {
+                x: [1,2,4,8],
+                y: [60827250.6082725,47709923.664122134,28885037.550548818,22336385.972749606],
+                mode: 'lines+markers',
+                name: 'MutexCounterMap',
+                line: { width: 2 },
+                marker: { size: 8 }
+            },
+            {
+                x: [1,2,4,8],
+                y: [53022269.353128314,25753283.543651816,20529665.366454527,18871485.18588413],
+                mode: 'lines+markers',
+                name: 'RWMutexAtomicCounterMap',
+                line: { width: 2 },
+                marker: { size: 8 }
+            },
+            {
+                x: [1,2,4,8],
+                y: [36927621.86115214,30759766.225776687,21195421.7888936,18358729.575913347],
+                mode: 'lines+markers',
+                name: 'RWMutexCounterMap',
+                line: { width: 2 },
+                marker: { size: 8 }
+            },
+            {
+                x: [1,2,4,8],
+                y: [10476689.366160292,9765625,8264462.809917355,7429420.505200595],
+                mode: 'lines+markers',
+                name: 'SyncCounterMap',
+                line: { width: 2 },
+                marker: { size: 8 }
+            }
+        ];
+        Plotly.newPlot('plot-unique-increment', tracesUniqueIncrement, commonLayout);
+
+        
+        var tracesUniqueGet = [
+            {
+                x: [1,2,4,8],
+                y: [63572790.84551812,51387461.4594039,29788501.63836759,21358393.848782573],
+                mode: 'lines+markers',
+                name: 'MutexCounterMap',
+                line: { width: 2 },
+                marker: { size: 8 }
+            },
+            {
+                x: [1,2,4,8],
+                y: [71275837.49109052,35014005.6022409,33534540.5767941,33932813.030200206],
+                mode: 'lines+markers',
+                name: 'RWMutexAtomicCounterMap',
+                line: { width: 2 },
+                marker: { size: 8 }
+            },
+            {
+                x: [1,2,4,8],
+                y: [63613231.55216285,35137034.43429375,32331070.158422243,43029259.89672978],
+                mode: 'lines+markers',
+                name: 'RWMutexCounterMap',
+                line: { width: 2 },
+                marker: { size: 8 }
+            },
+            {
+                x: [1,2,4,8],
+                y: [105797714.76936099,203541624.2621616,401929260.4501608,708215297.4504249],
+                mode: 'lines+markers',
+                name: 'SyncCounterMap',
+                line: { width: 2 },
+                marker: { size: 8 }
+            }
+        ];
+        Plotly.newPlot('plot-unique-get', tracesUniqueGet, commonLayout);
+    </script>
+</body>
+</html>
