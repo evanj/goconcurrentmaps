@@ -1,3 +1,4 @@
+// Package goconcurrentmaps contains benchmarks for Go concurrent maps in the standard library.
 package goconcurrentmaps
 
 import "sync"
@@ -61,14 +62,21 @@ func NewSyncCounterMap() *SyncCounterMap {
 }
 
 func (m *SyncCounterMap) Increment(key string) {
-	// TODO: this is a bug: make sure the tests find it
-	val, ok := m.m.Load(key)
-	valInt := 0
-	if ok {
-		valInt = val.(int) + 1
+	for {
+		oldVal, loaded := m.m.LoadOrStore(key, 1)
+		if !loaded {
+			// Key didn't exist, successfully stored 1
+			return
+		}
+		// Key exists, atomically increment it
+		oldInt := oldVal.(int)
+		newInt := oldInt + 1
+		if m.m.CompareAndSwap(key, oldVal, newInt) {
+			// Successfully incremented
+			return
+		}
+		// CAS failed due to concurrent modification, retry
 	}
-	valInt++
-	m.m.Store(key, valInt)
 }
 
 func (m *SyncCounterMap) Get(key string) (int, bool) {

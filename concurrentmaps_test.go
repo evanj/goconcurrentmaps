@@ -113,7 +113,7 @@ func TestConcurrent(t *testing.T) {
 			wg.Wait()
 
 			// Verify the final count
-			expectedValue := numGoroutines * incrementsPerGoroutine
+			const expectedValue = numGoroutines * incrementsPerGoroutine
 			val, ok := cm.Get("concurrent_key")
 			if !ok {
 				t.Errorf("Expected key 'concurrent_key' to exist")
