@@ -1,6 +1,7 @@
 package goconcurrentmaps
 
 import (
+	"fmt"
 	"sync"
 	"testing"
 )
@@ -11,18 +12,23 @@ type CounterMap interface {
 	Get(key string) (int, bool)
 }
 
-// TestSingleThreaded tests basic increment and get operations in a single thread
-func TestSingleThreaded(t *testing.T) {
-	implementations := []struct {
-		name string
-		cm   CounterMap
-	}{
+type counterImplementation struct {
+	name string
+	cm   CounterMap
+}
+
+func newCounterImplementations() []counterImplementation {
+	return []counterImplementation{
 		{"MutexCounterMap", NewMutexCounterMap()},
 		{"RWMutexCounterMap", NewRWMutexCounterMap()},
+		{"RWMutexAtomicCounterMap", NewRWMutexAtomicCounterMap()},
 		{"SyncCounterMap", NewSyncCounterMap()},
 	}
+}
 
-	for _, impl := range implementations {
+// TestSingleThreaded tests basic increment and get operations in a single thread
+func TestSingleThreaded(t *testing.T) {
+	for _, impl := range newCounterImplementations() {
 		t.Run(impl.name, func(t *testing.T) {
 			cm := impl.cm
 
@@ -82,16 +88,7 @@ func TestSingleThreaded(t *testing.T) {
 
 // TestConcurrent tests concurrent operations to detect race conditions
 func TestConcurrent(t *testing.T) {
-	implementations := []struct {
-		name string
-		cm   CounterMap
-	}{
-		{"MutexCounterMap", NewMutexCounterMap()},
-		{"RWMutexCounterMap", NewRWMutexCounterMap()},
-		{"SyncCounterMap", NewSyncCounterMap()},
-	}
-
-	for _, impl := range implementations {
+	for _, impl := range newCounterImplementations() {
 		t.Run(impl.name, func(t *testing.T) {
 			cm := impl.cm
 			const numGoroutines = 100
@@ -158,31 +155,118 @@ func TestConcurrent(t *testing.T) {
 }
 
 func BenchmarkSingleThread(b *testing.B) {
-	benchmarks := []struct {
-		name string
-		cm   CounterMap
-	}{
-		{"MutexCounterMap", NewMutexCounterMap()},
-		{"RWMutexCounterMap", NewRWMutexCounterMap()},
-		{"SyncCounterMap", NewSyncCounterMap()},
-	}
-
 	const benchmarkKey = "key"
-	for _, bm := range benchmarks {
-		b.Run(bm.name+"_increment", func(b *testing.B) {
-			cm := bm.cm
+	for _, impl := range newCounterImplementations() {
+		b.Run(impl.name+"_increment", func(b *testing.B) {
+			cm := impl.cm
 			for b.Loop() {
 				cm.Increment(benchmarkKey)
 			}
 		})
 
 		// increment once to ensure the key exists
-		bm.cm.Increment(benchmarkKey)
-		b.Run(bm.name+"_get", func(b *testing.B) {
-			cm := bm.cm
+		impl.cm.Increment(benchmarkKey)
+		b.Run(impl.name+"_get", func(b *testing.B) {
+			cm := impl.cm
 			for b.Loop() {
 				cm.Get(benchmarkKey)
 			}
 		})
+	}
+}
+
+// distributeWorkParallel distributes B.N operations across multiple goroutines, with each goroutine
+// getting passed an operation count and the unique argument. The work function must execute n
+// operations in a loop.
+func distributeWorkParallel[T any](b *testing.B, threadArgs []T, work func(n int, arg T)) {
+	opsPerThread := b.N / len(threadArgs)
+	remainder := b.N % len(threadArgs)
+
+	var wg sync.WaitGroup
+	wg.Add(len(threadArgs))
+
+	b.ResetTimer()
+	for i, threadArg := range threadArgs {
+		ops := opsPerThread
+		// Give remainder to first thread
+		if i == 0 {
+			ops += remainder
+		}
+
+		go func() {
+			defer wg.Done()
+			work(ops, threadArg)
+		}()
+	}
+
+	wg.Wait()
+}
+
+func BenchmarkConcurrentSharedKey(b *testing.B) {
+	threadCounts := []int{1, 2, 4, 8}
+	const benchmarkKey = "key"
+
+	for _, impl := range newCounterImplementations() {
+		for _, numThreads := range threadCounts {
+			ignoredThreadArgs := make([]int, numThreads)
+			b.Run(fmt.Sprintf("%s_increment_%d_threads", impl.name, numThreads), func(b *testing.B) {
+				cm := impl.cm
+
+				distributeWorkParallel(b, ignoredThreadArgs, func(n int, _ignored int) {
+					for j := 0; j < n; j++ {
+						cm.Increment(benchmarkKey)
+					}
+				})
+			})
+
+			// increment once to ensure the key exists
+			impl.cm.Increment(benchmarkKey)
+
+			b.Run(fmt.Sprintf("%s_get_%d_threads", impl.name, numThreads), func(b *testing.B) {
+				cm := impl.cm
+
+				distributeWorkParallel(b, ignoredThreadArgs, func(n int, _ignored int) {
+					for j := 0; j < n; j++ {
+						cm.Get(benchmarkKey)
+					}
+				})
+			})
+		}
+	}
+}
+
+// BenchmarkConcurrentUniqueKeys benchmarks with each goroutine using its own unique key
+func BenchmarkConcurrentUniqueKeys(b *testing.B) {
+	threadCounts := []int{1, 2, 4, 8}
+
+	for _, impl := range newCounterImplementations() {
+		for _, numThreads := range threadCounts {
+			threadArgs := make([]string, numThreads)
+			for i := range threadArgs {
+				threadArgs[i] = fmt.Sprintf("key_%d", i)
+				// increment to ensure the key exists
+				impl.cm.Increment(threadArgs[i])
+			}
+
+			b.Run(fmt.Sprintf("%s_increment_%d_threads", impl.name, numThreads), func(b *testing.B) {
+				cm := impl.cm
+
+				distributeWorkParallel(b, threadArgs, func(n int, key string) {
+					for j := 0; j < n; j++ {
+						cm.Increment(key)
+					}
+				})
+			})
+
+			b.Run(fmt.Sprintf("%s_get_%d_threads", impl.name, numThreads), func(b *testing.B) {
+				cm := impl.cm
+
+				distributeWorkParallel(b, threadArgs, func(n int, key string) {
+					for j := 0; j < n; j++ {
+						cm.Get(key)
+					}
+				})
+			})
+		}
 	}
 }
