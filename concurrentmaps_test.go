@@ -156,3 +156,33 @@ func TestConcurrent(t *testing.T) {
 		})
 	}
 }
+
+func BenchmarkSingleThread(b *testing.B) {
+	benchmarks := []struct {
+		name string
+		cm   CounterMap
+	}{
+		{"MutexCounterMap", NewMutexCounterMap()},
+		{"RWMutexCounterMap", NewRWMutexCounterMap()},
+		{"SyncCounterMap", NewSyncCounterMap()},
+	}
+
+	const benchmarkKey = "key"
+	for _, bm := range benchmarks {
+		b.Run(bm.name+"_increment", func(b *testing.B) {
+			cm := bm.cm
+			for b.Loop() {
+				cm.Increment(benchmarkKey)
+			}
+		})
+
+		// increment once to ensure the key exists
+		bm.cm.Increment(benchmarkKey)
+		b.Run(bm.name+"_get", func(b *testing.B) {
+			cm := bm.cm
+			for b.Loop() {
+				cm.Get(benchmarkKey)
+			}
+		})
+	}
+}
