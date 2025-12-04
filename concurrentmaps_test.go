@@ -7,11 +7,7 @@ import (
 	"testing"
 )
 
-// numKeysInMapConcurrentBenchmarks is the number of keys to use in the concurrent benchmarks.
-const numKeysInMapConcurrentBenchmarks = 100
-
-// largeSyncMapKeys is the number of keys to pre-populate the large SyncCounterMap for benchmarks.
-const largeSyncMapKeys = 1000
+var keyCounts = []int{10, 100, 1000, 10000}
 
 // benchmarkThreadCounts is the number of threads in the concurrent benchmarks.
 var benchmarkThreadCounts = []int{1, 2, 4, 8}
@@ -73,33 +69,12 @@ func newCounterImplementations() []counterImplementation {
 	}
 }
 
-// newLargeSyncMapImplementation returns a sync.Map pre-populated with largeSyncMapKeys keys.
-func newLargeSyncMapImplementation() counterImplementation {
-	return counterImplementation{
-		name: fmt.Sprintf("SyncCounterMap_%d_keys", largeSyncMapKeys),
-		constructor: func() CounterMap {
-			largeSyncMap := NewSyncCounterMap()
-			for i := 0; i < largeSyncMapKeys; i++ {
-				largeSyncMap.Set(fmt.Sprintf("prepopulated_key_%d", i), 1)
-			}
-			return largeSyncMap
-		},
-	}
-}
-
 // newSingleThreadedCounterImplementations returns all map implementations plus the unsafe single
 // threaded implementation.
 func newSingleThreadedCounterImplementations() []counterImplementation {
 	implementations := newCounterImplementations()
 	implementations = append(implementations, counterImplementation{"unsafeCounterMap", func() CounterMap { return newUnsafeCounterMap() }})
 	return implementations
-}
-
-// fillWithDefaultKeys pre-populates the map with numKeysInMapConcurrentBenchmarks keys.
-func fillWithDefaultKeys(cm CounterMap) {
-	for i := 0; i < numKeysInMapConcurrentBenchmarks; i++ {
-		cm.Set(fmt.Sprintf("prepopulated_key_%d", i), 1)
-	}
 }
 
 // TestSingleThreaded tests basic increment and get operations in a single thread
@@ -369,7 +344,6 @@ func (g *benchmarkKeyGenerator) Fill(cm CounterMap) {
 
 func BenchmarkSingleThread(b *testing.B) {
 	const benchmarkValue = 42
-	keyCounts := []int{1, 10, 100, 1000, 10000}
 
 	for _, impl := range newSingleThreadedCounterImplementations() {
 		for _, keyCount := range keyCounts {
@@ -438,134 +412,69 @@ func distributeWorkParallel[T any](b *testing.B, threadArgs []T, work func(n int
 	wg.Wait()
 }
 
-func BenchmarkConcurrentSharedKey(b *testing.B) {
-	implementations := newCounterImplementations()
-	for _, impl := range implementations {
-		for _, numThreads := range benchmarkThreadCounts {
-			ignoredThreadArgs := make([]int, numThreads)
+// BenchmarkConcurrent has multiple goroutines each generating random keys.
+func BenchmarkConcurrent(b *testing.B) {
+	const benchmarkValue = 42
 
-			b.Run(fmt.Sprintf("%s_increment_%d_threads", impl.name, numThreads), func(b *testing.B) {
-				keyGenerator := newBenchmarkKeyGenerator(numKeysInMapConcurrentBenchmarks)
-				cm := impl.constructor()
-				keyGenerator.Fill(cm)
-
-				distributeWorkParallel(b, ignoredThreadArgs, func(n int, _ignored int) {
-					for j := 0; j < n; j++ {
-						cm.Increment(keyGenerator.RandomKey())
-					}
-				})
-			})
-
-			b.Run(fmt.Sprintf("%s_get_%d_threads", impl.name, numThreads), func(b *testing.B) {
-				keyGenerator := newBenchmarkKeyGenerator(numKeysInMapConcurrentBenchmarks)
-				cm := impl.constructor()
-				keyGenerator.Fill(cm)
-
-				distributeWorkParallel(b, ignoredThreadArgs, func(n int, _ignored int) {
-					for j := 0; j < n; j++ {
-						cm.Get(keyGenerator.RandomKey())
-					}
-				})
-			})
-
-			b.Run(fmt.Sprintf("%s_set_%d_threads", impl.name, numThreads), func(b *testing.B) {
-				keyGenerator := newBenchmarkKeyGenerator(numKeysInMapConcurrentBenchmarks)
-				cm := impl.constructor()
-				keyGenerator.Fill(cm)
-				value := 42
-
-				distributeWorkParallel(b, ignoredThreadArgs, func(n int, _ignored int) {
-					for j := 0; j < n; j++ {
-						cm.Set(keyGenerator.RandomKey(), value)
-					}
-				})
-			})
-		}
-	}
-}
-
-// BenchmarkConcurrentUniqueKeys benchmarks with each goroutine using its own unique key
-func BenchmarkConcurrentUniqueKeys(b *testing.B) {
-	implementations := newSingleThreadedCounterImplementations()
-	implementations = append(implementations, newLargeSyncMapImplementation())
-	for _, impl := range implementations {
-		for _, numThreads := range benchmarkThreadCounts {
-			threadArgs := make([]string, numThreads)
-			for i := range threadArgs {
-				threadArgs[i] = fmt.Sprintf("key_%d", i)
-			}
-
-			b.Run(fmt.Sprintf("%s_increment_%d_threads", impl.name, numThreads), func(b *testing.B) {
-				cm := impl.constructor()
-				// pre-populate keys
-				for _, key := range threadArgs {
-					cm.Increment(key)
-				}
-
-				distributeWorkParallel(b, threadArgs, func(n int, key string) {
-					for j := 0; j < n; j++ {
-						cm.Increment(key)
-					}
-				})
-			})
-
-			b.Run(fmt.Sprintf("%s_get_%d_threads", impl.name, numThreads), func(b *testing.B) {
-				cm := impl.constructor()
-				// pre-populate keys
-				for _, key := range threadArgs {
-					cm.Increment(key)
-				}
-
-				distributeWorkParallel(b, threadArgs, func(n int, key string) {
-					for j := 0; j < n; j++ {
-						cm.Get(key)
-					}
-				})
-			})
-
-			b.Run(fmt.Sprintf("%s_set_%d_threads", impl.name, numThreads), func(b *testing.B) {
-				cm := impl.constructor()
-				value := 42
-
-				distributeWorkParallel(b, threadArgs, func(n int, key string) {
-					for j := 0; j < n; j++ {
-						cm.Set(key, value)
-					}
-				})
-			})
-
-			b.Run(fmt.Sprintf("%s_sum_%d_threads", impl.name, numThreads), func(b *testing.B) {
-				cm := impl.constructor()
-				// Pre-fill with 10 keys with values [0, 10)
-				for i := 0; i < 10; i++ {
-					cm.Set(fmt.Sprintf("sum_key_%d", i), i)
-				}
-
-				ignoredThreadArgs := make([]int, numThreads)
-				distributeWorkParallel(b, ignoredThreadArgs, func(n int, _ignored int) {
-					for j := 0; j < n; j++ {
-						cm.Sum()
-					}
-				})
-			})
-		}
-	}
-}
-
-func BenchmarkConcurrentSum(b *testing.B) {
 	for _, impl := range newCounterImplementations() {
-		for _, numThreads := range benchmarkThreadCounts {
-			ignoredThreadArgs := make([]int, numThreads)
-			b.Run(fmt.Sprintf("%s_sum_%d_threads", impl.name, numThreads), func(b *testing.B) {
-				cm := impl.constructor()
-				fillWithDefaultKeys(cm)
+		for _, keyCount := range keyCounts {
+			for _, numThreads := range benchmarkThreadCounts {
+				// Create a key generator for each thread
+				keyGenerators := make([]*benchmarkKeyGenerator, numThreads)
+				for i := range keyGenerators {
+					keyGenerators[i] = newBenchmarkKeyGenerator(keyCount)
+				}
 
-				distributeWorkParallel(b, ignoredThreadArgs, func(n int, _ignored int) {
-					for j := 0; j < n; j++ {
-						cm.Sum()
-					}
+				b.Run(fmt.Sprintf("%s_%d_keys_increment_%d_threads", impl.name, keyCount, numThreads), func(b *testing.B) {
+					cm := impl.constructor()
+					// Pre-fill map with keys using first generator
+					keyGenerators[0].Fill(cm)
+
+					distributeWorkParallel(b, keyGenerators, func(n int, kg *benchmarkKeyGenerator) {
+						for j := 0; j < n; j++ {
+							cm.Increment(kg.RandomKey())
+						}
+					})
 				})
-			})
+
+				b.Run(fmt.Sprintf("%s_%d_keys_get_%d_threads", impl.name, keyCount, numThreads), func(b *testing.B) {
+					cm := impl.constructor()
+					// Pre-fill map with keys
+					keyGenerators[0].Fill(cm)
+
+					distributeWorkParallel(b, keyGenerators, func(n int, kg *benchmarkKeyGenerator) {
+						for j := 0; j < n; j++ {
+							cm.Get(kg.RandomKey())
+						}
+					})
+				})
+
+				b.Run(fmt.Sprintf("%s_%d_keys_set_%d_threads", impl.name, keyCount, numThreads), func(b *testing.B) {
+					cm := impl.constructor()
+					// Pre-fill map with keys
+					keyGenerators[0].Fill(cm)
+
+					distributeWorkParallel(b, keyGenerators, func(n int, kg *benchmarkKeyGenerator) {
+						for j := 0; j < n; j++ {
+							cm.Set(kg.RandomKey(), benchmarkValue)
+						}
+					})
+				})
+
+				b.Run(fmt.Sprintf("%s_%d_keys_sum_%d_threads", impl.name, keyCount, numThreads), func(b *testing.B) {
+					cm := impl.constructor()
+					// Pre-fill map with keys
+					keyGenerators[0].Fill(cm)
+
+					// For sum, we don't need the generators, just thread IDs
+					ignoredThreadArgs := make([]int, numThreads)
+					distributeWorkParallel(b, ignoredThreadArgs, func(n int, _ignored int) {
+						for j := 0; j < n; j++ {
+							cm.Sum()
+						}
+					})
+				})
+			}
 		}
 	}
 }
