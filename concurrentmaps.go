@@ -221,3 +221,59 @@ func (m *SyncCounterMap) Sum() int {
 	})
 	return sum
 }
+
+// SyncAtomicCounterMap is a map of atomic counters using [sync.Map], where each value is a
+// [*atomic.Int64]. This avoids one allocation for Increment since we can use an atomic increment.
+type SyncAtomicCounterMap struct {
+	m sync.Map
+}
+
+func NewSyncAtomicCounterMap() *SyncAtomicCounterMap {
+	return &SyncAtomicCounterMap{}
+}
+
+// getOrCreateAtomic returns the atomic value for the key, creating it if necessary.
+// This method uses LoadOrStore to safely get or create the atomic value.
+func (m *SyncAtomicCounterMap) getOrCreateAtomic(key string) *atomic.Int64 {
+	val, ok := m.m.Load(key)
+	if !ok {
+		// Key doesn't exist: create new atomic value
+		newVal := &atomic.Int64{}
+		actual, loaded := m.m.LoadOrStore(key, newVal)
+		if !loaded {
+			// Successfully stored the new value
+			return newVal
+		}
+		// Another goroutine created it first, use that value
+		val = actual
+	}
+
+	return val.(*atomic.Int64)
+}
+
+func (m *SyncAtomicCounterMap) Increment(key string) {
+	val := m.getOrCreateAtomic(key)
+	val.Add(1)
+}
+
+func (m *SyncAtomicCounterMap) Get(key string) (int, bool) {
+	val, ok := m.m.Load(key)
+	if !ok {
+		return 0, false
+	}
+	return int(val.(*atomic.Int64).Load()), true
+}
+
+func (m *SyncAtomicCounterMap) Set(key string, value int) {
+	val := m.getOrCreateAtomic(key)
+	val.Store(int64(value))
+}
+
+func (m *SyncAtomicCounterMap) Sum() int {
+	sum := 0
+	m.m.Range(func(key, value interface{}) bool {
+		sum += int(value.(*atomic.Int64).Load())
+		return true
+	})
+	return sum
+}

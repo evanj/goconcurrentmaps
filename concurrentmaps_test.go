@@ -68,6 +68,7 @@ func newCounterImplementations() []counterImplementation {
 		{"RWMutexCounterMap", func() CounterMap { return NewRWMutexCounterMap() }},
 		{"RWMutexAtomicCounterMap", func() CounterMap { return NewRWMutexAtomicCounterMap() }},
 		{"SyncCounterMap", func() CounterMap { return NewSyncCounterMap() }},
+		{"SyncAtomicCounterMap", func() CounterMap { return NewSyncAtomicCounterMap() }},
 	}
 }
 
