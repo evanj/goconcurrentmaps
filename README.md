@@ -5,17 +5,20 @@ The Go standard library provides a few options for creating a map that is safe t
 
 ### Recommendations
 
-* **Default**: use `sync.Mutex`. Most maps are uncontended, which means when a thread goes to access it, the mutex is locked and unlocked very quickly. The benchmark results with 1 thread represent this case. This has the best performance for writes and very good performance for reads, and is also the simplest.
-* **Read-heavy (> 2× more reads than writes)**: `sync.Map` . Be careful with allocations on writes.
+Most maps are uncontended, which means the benchmark results with 1 thread are actually the most important to consider. Multi-thread scalability is important for a few hot maps, but not the common case.
+
+* **Default**: use `sync.Mutex`. . This has the best performance for writes and very good performance for reads, and is also the simplest.
+* **Read-heavy (> 3× more reads than writes)**: `sync.Map` is very efficient for reads (~1.3× faster than a Mutex). However, it allocates for writes, so writes are about ~2.6× slower.
 * **Contended with mixed writes**: `sync.RWMutex`: This is better than `sync.Mutex` for reads, but slightly worse for writes. It is also more complex. I think most maps should start with `sync.Mutex`, and upgrade to `sync.RWMutex` if you observe mutex contention.
 
 
 ### When to use `sync.Map`
 
+* **Hot usage across threads**: If multiple threads are accessing the map at the same time, sync.Map has excellent multi-thread scalability. However: most maps are not this hot.
 * **Iterating while being modified**: If readers iterating over the map might be interleaved with writers, sync.Map is excellent, since neither need to be blocked.
-* **Read-heavy maps (> 2× more reads than writes)**: Single key `Load` and iteration is just as fast as using a Mutex, even when using 1 thread. However writes are much slower, and they must allocate new `interface{}` wrappers for both keys and values since they may leak to the heap.
-* **Large maps**: Writes scale to multiple threads better with larger numbers of keys.
-* **Thread-safe values**: Every write to sync.Map allocates 2 `interface{}` wrappers. If you can make the values in the map thread-safe, this means you can use more fast `Load`
+* **Read-heavy maps (> 2× more reads than writes)**: Single key `Load` and iteration can be faster than using a Mutex, even when using 1 thread. However writes are much slower, since they must allocate new `interface{}` wrappers for both keys and values.
+* **Medium sized maps** (e.g. < 100k values): Operations slow down with more keys, so large uncontended maps can be faster with a Mutex.
+* **Thread-safe values**: Every Store allocates 2 `interface{}` wrappers. If you can make the values in the map thread-safe, this means you can use `Load`, which does not need to allocate on the heap, then modify the pointed to value itself, which can be much faster.
 
 
 ### Implementations
@@ -44,17 +47,9 @@ I ran this using go1.25.5 on two of the "newest" ARM and x86 CPUs in data center
 
 I also ran it on a really old machine:
 
-* [Intel 1st/2nd gen Xeon Platinum 8000 Cascade Lake](amd64_intel_xeon_m5d.txt): Amazon EC2 m5d.4xlarge 8 cores/16 threads; Released 2019
+* [Intel 1st/2nd gen Xeon Platinum 8000 Cascade Lake](amd64_intel_xeon_m5d.html): Amazon EC2 m5d.4xlarge 8 cores/16 threads; Released 2019
 
 
 ### Interpreting Parallel Benchmark Results
 
-I used the Go benchmark framework but explicitly create increasing numbers of threads. This means the ns/op count is a bit misleading: it is not the latency of a single operation, but instead is computed from the throughput. However, the inverse is informative: ops/second.
-
-
-### Test scenarios
-
-* `BenchmarkSingleThread`: Single thread write-only and read-only benchmark. This simulates no contention, and is basically the same as the multi-threaded test with 1 thread.
-  - This also includes a non-thread-safe map implementation for comparison.
-* `BenchmarkConcurrentSharedKey`: Runs 1 to 8 goroutines that access the same key.
-* `BenchmarkConcurrentUniqueKey`: Runs 1 to 8 goroutines that access a unique key per goroutine.
+I used the Go benchmark framework but explicitly create increasing numbers of threads. This means the ns/op count is a bit misleading: it is not the latency of a single operation, but instead is computed from the throughput. However, the inverse is informative: ops/second. This is what is plotted in the HTML charts.
