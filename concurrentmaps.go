@@ -38,6 +38,16 @@ func (m *MutexCounterMap) Set(key string, value int) {
 	m.m[key] = value
 }
 
+func (m *MutexCounterMap) Sum() int {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	sum := 0
+	for _, v := range m.m {
+		sum += v
+	}
+	return sum
+}
+
 // RWMutexCounterMap is a map of counters protected by a sync.RWMutex. This means Get uses RLock
 // so in theory it can scale with multiple readers.
 type RWMutexCounterMap struct {
@@ -69,6 +79,16 @@ func (m *RWMutexCounterMap) Set(key string, value int) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.m[key] = value
+}
+
+func (m *RWMutexCounterMap) Sum() int {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	sum := 0
+	for _, v := range m.m {
+		sum += v
+	}
+	return sum
 }
 
 // RWMutexAtomicCounterMap is a map of atomic integers counters protected by a sync.RWMutex. This
@@ -130,6 +150,16 @@ func (m *RWMutexAtomicCounterMap) Set(key string, value int) {
 	val.Store(int64(value))
 }
 
+func (m *RWMutexAtomicCounterMap) Sum() int {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	sum := 0
+	for _, v := range m.m {
+		sum += int(v.Load())
+	}
+	return sum
+}
+
 // SyncCounterMap is a map of counters using [sync.Map]. This means it should scare with multiple
 // readers and writers.
 type SyncCounterMap struct {
@@ -141,20 +171,33 @@ func NewSyncCounterMap() *SyncCounterMap {
 }
 
 func (m *SyncCounterMap) Increment(key string) {
-	for {
-		oldVal, loaded := m.m.LoadOrStore(key, 1)
+	// load first: Load does not allocate an interface{} wrappers because it does not leak
+	// so this avoids an allocation if the key exists
+	oldVal, ok := m.m.Load(key)
+	if !ok {
+		// it does not exist: attempt to store 1
+		var loaded bool
+		oldVal, loaded = m.m.LoadOrStore(key, 1)
 		if !loaded {
 			// Key didn't exist, successfully stored 1
 			return
 		}
-		// Key exists, atomically increment it
-		oldInt := oldVal.(int)
-		newInt := oldInt + 1
-		if m.m.CompareAndSwap(key, oldVal, newInt) {
+	}
+
+	// key must exist: increment it with CAS
+	for {
+		oldValInt := oldVal.(int)
+		newValInt := oldValInt + 1
+		if m.m.CompareAndSwap(key, oldVal, newValInt) {
 			// Successfully incremented
 			return
 		}
+
 		// CAS failed due to concurrent modification, retry
+		oldVal, ok = m.m.Load(key)
+		if !ok {
+			panic("bug: key deleted while incementing")
+		}
 	}
 }
 
@@ -168,4 +211,13 @@ func (m *SyncCounterMap) Get(key string) (int, bool) {
 
 func (m *SyncCounterMap) Set(key string, value int) {
 	m.m.Store(key, value)
+}
+
+func (m *SyncCounterMap) Sum() int {
+	sum := 0
+	m.m.Range(func(key, value interface{}) bool {
+		sum += value.(int)
+		return true
+	})
+	return sum
 }
