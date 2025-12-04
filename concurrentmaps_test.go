@@ -2,12 +2,13 @@ package goconcurrentmaps
 
 import (
 	"fmt"
+	"math/rand/v2"
 	"sync"
 	"testing"
 )
 
-// numDefaultKeys is the number of keys to pre-populate the maps for benchmarks.
-const numDefaultKeys = 10
+// numKeysInMapConcurrentBenchmarks is the number of keys to use in the concurrent benchmarks.
+const numKeysInMapConcurrentBenchmarks = 100
 
 // largeSyncMapKeys is the number of keys to pre-populate the large SyncCounterMap for benchmarks.
 const largeSyncMapKeys = 1000
@@ -94,9 +95,9 @@ func newSingleThreadedCounterImplementations() []counterImplementation {
 	return implementations
 }
 
-// fillWithDefaultKeys pre-populates the map with numDefaultKeys keys.
+// fillWithDefaultKeys pre-populates the map with numKeysInMapConcurrentBenchmarks keys.
 func fillWithDefaultKeys(cm CounterMap) {
-	for i := 0; i < numDefaultKeys; i++ {
+	for i := 0; i < numKeysInMapConcurrentBenchmarks; i++ {
 		cm.Set(fmt.Sprintf("prepopulated_key_%d", i), 1)
 	}
 }
@@ -338,37 +339,65 @@ func TestConcurrent(t *testing.T) {
 	}
 }
 
+type benchmarkKeyGenerator struct {
+	rng  *rand.Rand
+	keys []string
+}
+
+func newBenchmarkKeyGenerator(numKeys int) *benchmarkKeyGenerator {
+	keys := make([]string, 0, numKeys)
+	for i := 0; i < numKeys; i++ {
+		keys = append(keys, fmt.Sprintf("key_%d", i))
+	}
+
+	return &benchmarkKeyGenerator{
+		rng:  rand.New(rand.NewPCG(rand.Uint64(), rand.Uint64())),
+		keys: keys,
+	}
+}
+
+func (g *benchmarkKeyGenerator) RandomKey() string {
+	return g.keys[g.rng.IntN(len(g.keys))]
+}
+
+// Fill pre-populates the CounterMap with all keys in the generator, each set to value 1.
+func (g *benchmarkKeyGenerator) Fill(cm CounterMap) {
+	for _, key := range g.keys {
+		cm.Set(key, 1)
+	}
+}
+
 func BenchmarkSingleThread(b *testing.B) {
-	const benchmarkKey = "key"
 	const benchmarkValue = 42
-	keyCounts := []int{0, 10, 100, 1000, 10000}
+	keyCounts := []int{1, 10, 100, 1000, 10000}
 
 	for _, impl := range newSingleThreadedCounterImplementations() {
 		for _, keyCount := range keyCounts {
+			keyGenerator := newBenchmarkKeyGenerator(keyCount)
 			cm := impl.constructor()
-			for i := 0; i < keyCount; i++ {
-				cm.Set(fmt.Sprintf("prefill_%d", i), 1)
-			}
-			cm.Set(benchmarkKey, benchmarkValue) // Ensure the key exists
+			keyGenerator.Fill(cm)
 
 			// Increment benchmark
 			b.Run(fmt.Sprintf("%s_%d_keys_increment", impl.name, keyCount), func(b *testing.B) {
 				for b.Loop() {
-					cm.Increment(benchmarkKey)
+					key := keyGenerator.RandomKey()
+					cm.Increment(key)
 				}
 			})
 
 			// Get benchmark
 			b.Run(fmt.Sprintf("%s_%d_keys_get", impl.name, keyCount), func(b *testing.B) {
 				for b.Loop() {
-					cm.Get(benchmarkKey)
+					key := keyGenerator.RandomKey()
+					cm.Get(key)
 				}
 			})
 
 			// Set benchmark
 			b.Run(fmt.Sprintf("%s_%d_keys_set", impl.name, keyCount), func(b *testing.B) {
 				for b.Loop() {
-					cm.Set(benchmarkKey, benchmarkValue)
+					key := keyGenerator.RandomKey()
+					cm.Set(key, benchmarkValue)
 				}
 			})
 
@@ -410,42 +439,44 @@ func distributeWorkParallel[T any](b *testing.B, threadArgs []T, work func(n int
 }
 
 func BenchmarkConcurrentSharedKey(b *testing.B) {
-	const benchmarkKey = "key"
-
 	implementations := newCounterImplementations()
-	implementations = append(implementations, newLargeSyncMapImplementation())
 	for _, impl := range implementations {
 		for _, numThreads := range benchmarkThreadCounts {
 			ignoredThreadArgs := make([]int, numThreads)
+
 			b.Run(fmt.Sprintf("%s_increment_%d_threads", impl.name, numThreads), func(b *testing.B) {
+				keyGenerator := newBenchmarkKeyGenerator(numKeysInMapConcurrentBenchmarks)
 				cm := impl.constructor()
+				keyGenerator.Fill(cm)
 
 				distributeWorkParallel(b, ignoredThreadArgs, func(n int, _ignored int) {
 					for j := 0; j < n; j++ {
-						cm.Increment(benchmarkKey)
+						cm.Increment(keyGenerator.RandomKey())
 					}
 				})
 			})
 
 			b.Run(fmt.Sprintf("%s_get_%d_threads", impl.name, numThreads), func(b *testing.B) {
+				keyGenerator := newBenchmarkKeyGenerator(numKeysInMapConcurrentBenchmarks)
 				cm := impl.constructor()
-				// increment once to ensure the key exists
-				cm.Increment(benchmarkKey)
+				keyGenerator.Fill(cm)
 
 				distributeWorkParallel(b, ignoredThreadArgs, func(n int, _ignored int) {
 					for j := 0; j < n; j++ {
-						cm.Get(benchmarkKey)
+						cm.Get(keyGenerator.RandomKey())
 					}
 				})
 			})
 
 			b.Run(fmt.Sprintf("%s_set_%d_threads", impl.name, numThreads), func(b *testing.B) {
+				keyGenerator := newBenchmarkKeyGenerator(numKeysInMapConcurrentBenchmarks)
 				cm := impl.constructor()
+				keyGenerator.Fill(cm)
 				value := 42
 
 				distributeWorkParallel(b, ignoredThreadArgs, func(n int, _ignored int) {
 					for j := 0; j < n; j++ {
-						cm.Set(benchmarkKey, value)
+						cm.Set(keyGenerator.RandomKey(), value)
 					}
 				})
 			})
