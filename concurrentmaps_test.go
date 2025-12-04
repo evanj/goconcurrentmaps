@@ -57,36 +57,39 @@ func (m *unsafeCounterMap) Sum() int {
 }
 
 type counterImplementation struct {
-	name string
-	cm   CounterMap
+	name        string
+	constructor func() CounterMap
 }
 
 // newCounterImplementations returns all thread-safe map implementations.
 func newCounterImplementations() []counterImplementation {
 	return []counterImplementation{
-		{"MutexCounterMap", NewMutexCounterMap()},
-		{"RWMutexCounterMap", NewRWMutexCounterMap()},
-		{"RWMutexAtomicCounterMap", NewRWMutexAtomicCounterMap()},
-		{"SyncCounterMap", NewSyncCounterMap()},
+		{"MutexCounterMap", func() CounterMap { return NewMutexCounterMap() }},
+		{"RWMutexCounterMap", func() CounterMap { return NewRWMutexCounterMap() }},
+		{"RWMutexAtomicCounterMap", func() CounterMap { return NewRWMutexAtomicCounterMap() }},
+		{"SyncCounterMap", func() CounterMap { return NewSyncCounterMap() }},
 	}
 }
 
 // newLargeSyncMapImplementation returns a sync.Map pre-populated with largeSyncMapKeys keys.
 func newLargeSyncMapImplementation() counterImplementation {
-	// Create a SyncCounterMap pre-populated with 1000 keys
-	largeSyncMap := NewSyncCounterMap()
-	for i := 0; i < largeSyncMapKeys; i++ {
-		largeSyncMap.Set(fmt.Sprintf("prepopulated_key_%d", i), 1)
+	return counterImplementation{
+		name: fmt.Sprintf("SyncCounterMap_%d_keys", largeSyncMapKeys),
+		constructor: func() CounterMap {
+			largeSyncMap := NewSyncCounterMap()
+			for i := 0; i < largeSyncMapKeys; i++ {
+				largeSyncMap.Set(fmt.Sprintf("prepopulated_key_%d", i), 1)
+			}
+			return largeSyncMap
+		},
 	}
-
-	return counterImplementation{fmt.Sprintf("SyncCounterMap_%d_keys", largeSyncMapKeys), largeSyncMap}
 }
 
 // newSingleThreadedCounterImplementations returns all map implementations plus the unsafe single
 // threaded implementation.
 func newSingleThreadedCounterImplementations() []counterImplementation {
 	implementations := newCounterImplementations()
-	implementations = append(implementations, counterImplementation{"unsafeCounterMap", newUnsafeCounterMap()})
+	implementations = append(implementations, counterImplementation{"unsafeCounterMap", func() CounterMap { return newUnsafeCounterMap() }})
 	return implementations
 }
 
@@ -101,7 +104,7 @@ func fillWithDefaultKeys(cm CounterMap) {
 func TestSingleThreaded(t *testing.T) {
 	for _, impl := range newSingleThreadedCounterImplementations() {
 		t.Run(impl.name, func(t *testing.T) {
-			cm := impl.cm
+			cm := impl.constructor()
 
 			// Test non-existent key
 			val, ok := cm.Get("nonexistent")
@@ -161,7 +164,7 @@ func TestSingleThreaded(t *testing.T) {
 func TestSet(t *testing.T) {
 	for _, impl := range newSingleThreadedCounterImplementations() {
 		t.Run(impl.name, func(t *testing.T) {
-			cm := impl.cm
+			cm := impl.constructor()
 
 			// Test setting a new key
 			cm.Set("key1", 42)
@@ -213,7 +216,7 @@ func TestSet(t *testing.T) {
 func TestSum(t *testing.T) {
 	for _, impl := range newSingleThreadedCounterImplementations() {
 		t.Run(impl.name, func(t *testing.T) {
-			cm := impl.cm
+			cm := impl.constructor()
 
 			// Test sum on empty map (for fresh maps, not SyncCounterMap_1000)
 			sum := cm.Sum()
@@ -270,7 +273,7 @@ func TestSum(t *testing.T) {
 func TestConcurrent(t *testing.T) {
 	for _, impl := range newCounterImplementations() {
 		t.Run(impl.name, func(t *testing.T) {
-			cm := impl.cm
+			cm := impl.constructor()
 			const numGoroutines = 100
 			const incrementsPerGoroutine = 100
 
@@ -336,64 +339,40 @@ func TestConcurrent(t *testing.T) {
 
 func BenchmarkSingleThread(b *testing.B) {
 	const benchmarkKey = "key"
+	const benchmarkValue = 42
 	keyCounts := []int{0, 10, 100, 1000, 10000}
 
-	// Map of implementation names to constructor functions
-	implConstructors := map[string]func() CounterMap{
-		"MutexCounterMap":          func() CounterMap { return NewMutexCounterMap() },
-		"RWMutexCounterMap":        func() CounterMap { return NewRWMutexCounterMap() },
-		"RWMutexAtomicCounterMap":  func() CounterMap { return NewRWMutexAtomicCounterMap() },
-		"SyncCounterMap":           func() CounterMap { return NewSyncCounterMap() },
-		"unsafeCounterMap":         func() CounterMap { return newUnsafeCounterMap() },
-	}
-
-	for implName, constructor := range implConstructors {
+	for _, impl := range newSingleThreadedCounterImplementations() {
 		for _, keyCount := range keyCounts {
+			cm := impl.constructor()
+			for i := 0; i < keyCount; i++ {
+				cm.Set(fmt.Sprintf("prefill_%d", i), 1)
+			}
+			cm.Set(benchmarkKey, benchmarkValue) // Ensure the key exists
+
 			// Increment benchmark
-			b.Run(fmt.Sprintf("%s_%d_keys_increment", implName, keyCount), func(b *testing.B) {
-				cm := constructor()
-				for i := 0; i < keyCount; i++ {
-					cm.Set(fmt.Sprintf("prefill_%d", i), 1)
-				}
-				b.ResetTimer()
+			b.Run(fmt.Sprintf("%s_%d_keys_increment", impl.name, keyCount), func(b *testing.B) {
 				for b.Loop() {
 					cm.Increment(benchmarkKey)
 				}
 			})
 
 			// Get benchmark
-			b.Run(fmt.Sprintf("%s_%d_keys_get", implName, keyCount), func(b *testing.B) {
-				cm := constructor()
-				for i := 0; i < keyCount; i++ {
-					cm.Set(fmt.Sprintf("prefill_%d", i), 1)
-				}
-				cm.Set(benchmarkKey, 42) // Ensure the key exists
-				b.ResetTimer()
+			b.Run(fmt.Sprintf("%s_%d_keys_get", impl.name, keyCount), func(b *testing.B) {
 				for b.Loop() {
 					cm.Get(benchmarkKey)
 				}
 			})
 
 			// Set benchmark
-			b.Run(fmt.Sprintf("%s_%d_keys_set", implName, keyCount), func(b *testing.B) {
-				cm := constructor()
-				for i := 0; i < keyCount; i++ {
-					cm.Set(fmt.Sprintf("prefill_%d", i), 1)
-				}
-				b.ResetTimer()
-				value := 42
+			b.Run(fmt.Sprintf("%s_%d_keys_set", impl.name, keyCount), func(b *testing.B) {
 				for b.Loop() {
-					cm.Set(benchmarkKey, value)
+					cm.Set(benchmarkKey, benchmarkValue)
 				}
 			})
 
 			// Sum benchmark
-			b.Run(fmt.Sprintf("%s_%d_keys_sum", implName, keyCount), func(b *testing.B) {
-				cm := constructor()
-				for i := 0; i < keyCount; i++ {
-					cm.Set(fmt.Sprintf("prefill_%d", i), i)
-				}
-				b.ResetTimer()
+			b.Run(fmt.Sprintf("%s_%d_keys_sum", impl.name, keyCount), func(b *testing.B) {
 				for b.Loop() {
 					cm.Sum()
 				}
@@ -438,7 +417,7 @@ func BenchmarkConcurrentSharedKey(b *testing.B) {
 		for _, numThreads := range benchmarkThreadCounts {
 			ignoredThreadArgs := make([]int, numThreads)
 			b.Run(fmt.Sprintf("%s_increment_%d_threads", impl.name, numThreads), func(b *testing.B) {
-				cm := impl.cm
+				cm := impl.constructor()
 
 				distributeWorkParallel(b, ignoredThreadArgs, func(n int, _ignored int) {
 					for j := 0; j < n; j++ {
@@ -447,11 +426,10 @@ func BenchmarkConcurrentSharedKey(b *testing.B) {
 				})
 			})
 
-			// increment once to ensure the key exists
-			impl.cm.Increment(benchmarkKey)
-
 			b.Run(fmt.Sprintf("%s_get_%d_threads", impl.name, numThreads), func(b *testing.B) {
-				cm := impl.cm
+				cm := impl.constructor()
+				// increment once to ensure the key exists
+				cm.Increment(benchmarkKey)
 
 				distributeWorkParallel(b, ignoredThreadArgs, func(n int, _ignored int) {
 					for j := 0; j < n; j++ {
@@ -461,7 +439,7 @@ func BenchmarkConcurrentSharedKey(b *testing.B) {
 			})
 
 			b.Run(fmt.Sprintf("%s_set_%d_threads", impl.name, numThreads), func(b *testing.B) {
-				cm := impl.cm
+				cm := impl.constructor()
 				value := 42
 
 				distributeWorkParallel(b, ignoredThreadArgs, func(n int, _ignored int) {
@@ -483,12 +461,14 @@ func BenchmarkConcurrentUniqueKeys(b *testing.B) {
 			threadArgs := make([]string, numThreads)
 			for i := range threadArgs {
 				threadArgs[i] = fmt.Sprintf("key_%d", i)
-				// increment to ensure the key exists
-				impl.cm.Increment(threadArgs[i])
 			}
 
 			b.Run(fmt.Sprintf("%s_increment_%d_threads", impl.name, numThreads), func(b *testing.B) {
-				cm := impl.cm
+				cm := impl.constructor()
+				// pre-populate keys
+				for _, key := range threadArgs {
+					cm.Increment(key)
+				}
 
 				distributeWorkParallel(b, threadArgs, func(n int, key string) {
 					for j := 0; j < n; j++ {
@@ -498,7 +478,11 @@ func BenchmarkConcurrentUniqueKeys(b *testing.B) {
 			})
 
 			b.Run(fmt.Sprintf("%s_get_%d_threads", impl.name, numThreads), func(b *testing.B) {
-				cm := impl.cm
+				cm := impl.constructor()
+				// pre-populate keys
+				for _, key := range threadArgs {
+					cm.Increment(key)
+				}
 
 				distributeWorkParallel(b, threadArgs, func(n int, key string) {
 					for j := 0; j < n; j++ {
@@ -508,7 +492,7 @@ func BenchmarkConcurrentUniqueKeys(b *testing.B) {
 			})
 
 			b.Run(fmt.Sprintf("%s_set_%d_threads", impl.name, numThreads), func(b *testing.B) {
-				cm := impl.cm
+				cm := impl.constructor()
 				value := 42
 
 				distributeWorkParallel(b, threadArgs, func(n int, key string) {
@@ -519,7 +503,7 @@ func BenchmarkConcurrentUniqueKeys(b *testing.B) {
 			})
 
 			b.Run(fmt.Sprintf("%s_sum_%d_threads", impl.name, numThreads), func(b *testing.B) {
-				cm := impl.cm
+				cm := impl.constructor()
 				// Pre-fill with 10 keys with values [0, 10)
 				for i := 0; i < 10; i++ {
 					cm.Set(fmt.Sprintf("sum_key_%d", i), i)
@@ -538,13 +522,15 @@ func BenchmarkConcurrentUniqueKeys(b *testing.B) {
 
 func BenchmarkConcurrentSum(b *testing.B) {
 	for _, impl := range newCounterImplementations() {
-		fillWithDefaultKeys(impl.cm)
 		for _, numThreads := range benchmarkThreadCounts {
 			ignoredThreadArgs := make([]int, numThreads)
 			b.Run(fmt.Sprintf("%s_sum_%d_threads", impl.name, numThreads), func(b *testing.B) {
+				cm := impl.constructor()
+				fillWithDefaultKeys(cm)
+
 				distributeWorkParallel(b, ignoredThreadArgs, func(n int, _ignored int) {
 					for j := 0; j < n; j++ {
-						impl.cm.Sum()
+						cm.Sum()
 					}
 				})
 			})
